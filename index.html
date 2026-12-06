@@ -134,7 +134,7 @@ const pct = (a,b) => b ? Math.round(100*a/b)+'%' : '–';
 const f1 = x => (Math.round(x*10)/10).toString();
 const f2 = x => (Math.round(x*100)/100).toString();
 
-const state = {ci:0,u:null,fill:false,P:{exact:3,diff:1,out:1},group:'all',chart:'round',round:'all',status:'all',limit:150};
+const state = {ci:0,u:null,fill:false,P:{exact:3,diff:1,out:1},group:'all',chart:'round',round:'all',status:'all',limit:150,team:null,tsort:{k:'ppm',d:-1}};
 
 // ---- index predictions: pm[ci][mi] = Map(user -> [h,a]) -------------------
 const pm = D.comps.map(c => new Array(c.matches.length).fill(null));
@@ -153,10 +153,10 @@ function score(ph,pa,rh,ra){
   return (ph-pa===rh-ra) ? [P.diff,'diff'] : [P.out,'out'];
 }
 const KLAB = {exact:'Exact score',diff:'Goal difference',out:'Outcome',miss:'Miss'};
-const KICON = {exact:'●',diff:'◐',out:'◑',miss:'✕'};
+const KICON = {exact:'●',diff:'◆',out:'◇',miss:'✕'};
 
 function compStats(ci){
-  const c = D.comps[ci], U = new Map(), field = {};
+  const c = D.comps[ci], U = new Map(), field = {}, tf = new Map();
   c.matches.forEach((m,mi)=>{
     if (m[3]<0 || !pm[ci][mi]) return;
     for (const [u,[ph,pa]] of pm[ci][mi]){
@@ -166,13 +166,14 @@ function compStats(ci){
       s.n++; s.pts+=p; s[k]++;
       const r = (s.rounds[m[0]] ||= [0,0]); r[0]+=p; r[1]++;
       const fr = (field[m[0]] ||= [0,0]); fr[0]+=p; fr[1]++;
+      for (const t of [m[1],m[2]]){ const x = tf.get(t) || [0,0]; x[0]+=p; x[1]++; tf.set(t,x); }
     }
   });
   const board = [...U.values()].sort((a,b)=>b.pts-a.pts||b.exact-a.exact||a.n-b.n);
   board.forEach(s=>{ s.rank = 1+board.filter(o=>o.pts>s.pts).length; });
   // users that only predicted unplayed matches
   for (const u of compUsers[ci]) if (!U.has(u)) board.push({u,n:0,pts:0,exact:0,diff:0,out:0,miss:0,rounds:{},rank:board.length+1});
-  return {board,U,field};
+  return {board,U,field,tf};
 }
 
 // ---- standings ------------------------------------------------------------
@@ -239,7 +240,17 @@ function detail(ci,u){
       d.predOut[1-Math.sign(p[0]-p[1])]++; d.realOut[1-Math.sign(m[3]-m[4])]++;
       d.predGoals+=p[0]+p[1]; d.realGoals+=m[3]+m[4];
       for (const t of [m[1],m[2]]){
-        const e = d.teams.get(t) || {t,n:0,pts:0,exact:0}; e.n++; e.pts+=sc[0]; if(sc[1]==='exact')e.exact++; d.teams.set(t,e);
+        const home = t===m[1];
+        const pf = home?p[0]:p[1], pg = home?p[1]:p[0], rf = home?m[3]:m[4], rg = home?m[4]:m[3];
+        const e = d.teams.get(t) || {t,n:0,pts:0,exact:0,okc:0,pw:0,pd:0,pl:0,rw:0,rd:0,rl:0,pgf:0,pga:0,rgf:0,rga:0,hn:0,hp:0,an:0,ap:0,predPts:0,realPts:0};
+        e.n++; e.pts+=sc[0]; if(sc[1]==='exact')e.exact++; if(sc[1]!=='miss')e.okc++;
+        const ps=Math.sign(pf-pg), rs=Math.sign(rf-rg);
+        if(ps>0)e.pw++; else if(ps<0)e.pl++; else e.pd++;
+        if(rs>0)e.rw++; else if(rs<0)e.rl++; else e.rd++;
+        e.predPts += ps>0?3:ps===0?1:0; e.realPts += rs>0?3:rs===0?1:0;
+        e.pgf+=pf; e.pga+=pg; e.rgf+=rf; e.rga+=rg;
+        if(home){e.hn++;e.hp+=sc[0];}else{e.an++;e.ap+=sc[0];}
+        d.teams.set(t,e);
       }
     } else if (p) d.pending++;
     d.rows.push({mi,m,p,sc});
@@ -320,7 +331,7 @@ function render(){
   bindings = []; hideTip();
   const ci = state.ci, c = D.comps[ci]; window.__names = c.teams;
   const app = $('#app');
-  const {board,U,field} = compStats(ci);
+  const {board,U,field,tf} = compStats(ci);
   const played = c.matches.filter(m=>m[3]>=0).length;
   if (state.u==null || !compUsers[ci].has(state.u)) state.u = board.length? board[0].u : null;
   syncSelects(board);
@@ -380,6 +391,46 @@ function render(){
   const tTbl = (title,rows)=>`<div class="card tw"><table><caption>${title}</caption><thead><tr><th class="l">Team</th><th>Matches</th><th>Exact</th><th>Pts / match</th></tr></thead><tbody>${rows.map(tRow).join('')||'<tr><td colspan="4" class="empty">Not enough data</td></tr>'}</tbody></table></div>`;
   h += `<section class="two"><div><h2>Leaderboard</h2><p class="sub">Click a player to switch.</p><div class="card scroll"><table><thead><tr><th>#</th><th class="l">Player</th><th>Scored</th><th>Exact</th><th>Outcome</th><th>Pts</th><th class="hm">Pts / pred</th></tr></thead><tbody>${board.map(b=>`<tr class="${b.u===u?'me':''}"><td class="pos">${b.rank}</td><td class="l team"><button class="lbtn" data-user="${b.u}">${esc(uname(b.u))}</button></td><td>${b.n}</td><td>${b.exact}</td><td>${pct(b.exact+b.diff+b.out,b.n)}</td><td class="pts">${b.pts}</td><td class="hm">${b.n?f2(b.pts/b.n):'–'}</td></tr>`).join('')}</tbody></table></div></div>
   <div><h2>Teams you read best / worst</h2><p class="sub">Matches involving each team (min. 3 scored predictions)</p><div style="display:grid;gap:12px">${tTbl('Best predicted',best)}${tTbl('Hardest to predict',worst)}</div></div></section>`;
+
+  // team-by-team
+  {
+    const trows=[...d.teams.values()].map(e=>({e,name:c.teams[e.t],n:e.n,exact:e.exact,outp:e.okc/e.n,pts:e.pts,ppm:e.pts/e.n,
+      vsf:e.pts/e.n-(tf.get(e.t)?tf.get(e.t)[0]/tf.get(e.t)[1]:0),bias:e.predPts-e.realPts}));
+    const ts=state.tsort; trows.sort((a,b)=>(ts.k==='name'?a.name.localeCompare(b.name):a[ts.k]-b[ts.k])*ts.d||a.name.localeCompare(b.name));
+    const th=(k,l,cls='')=>`<th class="${cls}" aria-sort="${ts.k===k?(ts.d>0?'ascending':'descending'):'none'}"><button class="lbtn" data-tsort="${k}" style="font:inherit;color:inherit">${l}${ts.k===k?(ts.d>0?' ▲':' ▼'):''}</button></th>`;
+    const sgn=v=>v>0?'+'+f2(v):f2(v);
+    h += `<section><h2>Team by team: how well ${esc(uname(u))} predicts each team</h2>
+    <p class="sub">Every scored match involving the team counts, home or away. “vs field” compares points per match with all players on the same team. “Rating” compares the points the team earns in ${esc(uname(u))}'s predicted results with the points it really earned in those matches: ▲ means ${esc(uname(u))} rates the team higher than reality, ▼ lower. Click a team for details.</p>
+    <div class="card tw scroll"><table><thead><tr>${th('name','Team','l')}${th('n','Matches')}${th('exact','Exact')}${th('outp','Outcome','hm')}${th('pts','Pts')}${th('ppm','Pts / match')}${th('vsf','vs field','hm')}${th('bias','Rating')}</tr></thead><tbody>${trows.map(r=>`<tr class="${state.team===r.e.t?'me':''}" ${state.team===r.e.t?'style="background:var(--tint)"':''}><td class="l team"><button class="lbtn" data-pick="${r.e.t}">${esc(r.name)}</button></td><td>${r.n}</td><td>${r.exact}</td><td class="hm">${pct(r.e.okc,r.n)}</td><td>${r.pts}</td><td class="pts">${f2(r.ppm)}</td><td class="hm">${sgn(r.vsf)}</td><td title="Predicted results gave ${esc(r.name)} ${r.e.predPts} pts, real results ${r.e.realPts} pts in these ${r.n} matches"><span class="delta ${r.bias===0?'eq':''}" style="${r.bias?'color:var(--ink)':''}">${r.bias>0?'▲ +'+r.bias:r.bias<0?'▼ '+r.bias:'–'}</span></td></tr>`).join('')||'<tr><td colspan="8" class="empty">No scored predictions yet.</td></tr>'}</tbody></table></div>`;
+    const e = state.team!=null ? d.teams.get(state.team) : null;
+    if (e){
+      const tn=c.teams[e.t], fld=tf.get(e.t), fp=fld?fld[0]/fld[1]:0;
+      const pw=[e.pw,e.pd,e.pl].map(x=>Math.round(100*x/e.n)), rw=[e.rw,e.rd,e.rl].map(x=>Math.round(100*x/e.n));
+      const b3=barChart('c3c',['Win','Draw','Loss'],[{name:uname(u)+"'s predictions",vals:pw},{name:'Actual results',vals:rw}],v=>v+'%');
+      bindings.push(b3.bind);
+      const trs=d.rows.filter(r=>r.m[1]===e.t||r.m[2]===e.t).sort((a,b)=>a.m[0]-b.m[0]||a.m[5].localeCompare(b.m[5])).map(r=>{
+        const m=r.m, home=m[1]===e.t, opp=c.teams[home?m[2]:m[1]], k=r.sc?r.sc[1]:null;
+        const fmt=(x,y)=>home?x+' : '+y:y+' : '+x; // always team first
+        const badge=k?`<span class="badge b-${k}">${KICON[k]} ${KLAB[k]} +${r.sc[0]}</span>`:(r.p?'<span class="b-none">pending</span>':'<span class="b-none">—</span>');
+        return `<tr><td>${m[0]}</td><td class="l">${home?'H':'A'}</td><td class="l">${esc(opp)}</td><td class="mono">${m[3]>=0?fmt(m[3],m[4]):'–'}</td><td class="mono">${r.p?fmt(r.p[0],r.p[1]):'—'}</td><td class="l">${badge}</td></tr>`;
+      }).join('');
+      h += `<div class="card" style="margin-top:16px"><h2 style="font-size:18px">${esc(tn)}</h2>
+      <div class="tiles" style="margin:12px 0 16px">
+        <div class="tile"><div class="k">Matches scored</div><div class="v">${e.n}</div><div class="d">${e.hn} home · ${e.an} away</div></div>
+        <div class="tile"><div class="k">Exact scores</div><div class="v">${e.exact}</div><div class="d">${pct(e.exact,e.n)} of predictions</div></div>
+        <div class="tile"><div class="k">Correct outcome</div><div class="v">${pct(e.okc,e.n)}</div><div class="d">${e.okc} of ${e.n}</div></div>
+        <div class="tile"><div class="k">Points per match</div><div class="v">${f2(e.pts/e.n)}</div><div class="d">all players ${f2(fp)} (${(e.pts/e.n-fp>=0?'+':'')+f2(e.pts/e.n-fp)})</div></div>
+        <div class="tile"><div class="k">Home vs away</div><div class="v">${e.hn?f2(e.hp/e.hn):'–'} / ${e.an?f2(e.ap/e.an):'–'}</div><div class="d">pts per match at home / away</div></div>
+        <div class="tile"><div class="k">Goals per match</div><div class="v">${f1(e.pgf/e.n)}:${f1(e.pga/e.n)}</div><div class="d">predicted · actual ${f1(e.rgf/e.n)}:${f1(e.rga/e.n)}</div></div>
+      </div>
+      <div class="two"><div><h2>Win / draw / loss</h2><p class="sub">Predicted record ${e.pw}-${e.pd}-${e.pl}, actual ${e.rw}-${e.rd}-${e.rl}</p>
+        ${legend([`<i class="box" style="color:var(--s1)"></i>${esc(uname(u))}'s predictions`,`<i class="box" style="color:var(--s2)"></i>Actual results`])}<div id="c3c">${b3.svg}</div></div>
+      <div><h2>Matches</h2><p class="sub">Scores are shown with ${esc(tn)} first</p><div class="scroll tw" style="max-height:340px"><table><thead><tr><th>Rd</th><th class="l"></th><th class="l">Opponent</th><th>Result</th><th>Prediction</th><th class="l">Points</th></tr></thead><tbody>${trs}</tbody></table></div></div></div></div>`;
+    } else if (state.team!=null){
+      h += `<p class="empty">${esc(uname(u))} has no scored predictions for ${esc(c.teams[state.team])}.</p>`;
+    } else h += `<p class="sub" style="margin-top:10px">Select a team in the table to see its record, home/away split and every match.</p>`;
+    h += '</section>';
+  }
 
   // match list
   const rounds=[...new Set(c.matches.map(m=>m[0]))].sort((a,b)=>a-b);
@@ -463,14 +514,16 @@ function syncSelects(board){
   $('#selUser').innerHTML=board.map(b=>`<option value="${b.u}">${esc(uname(b.u))} · ${b.pts} pts</option>`).join('');
   $('#selUser').value=String(state.u);
 }
-$('#selComp').addEventListener('change',e=>{state.ci=+e.target.value;state.u=null;state.group='all';state.round='all';state.status='all';state.limit=150;render();});
+$('#selComp').addEventListener('change',e=>{state.ci=+e.target.value;state.u=null;state.team=null;state.group='all';state.round='all';state.status='all';state.limit=150;render();});
 $('#selUser').addEventListener('change',e=>{state.u=+e.target.value;state.limit=150;render();});
 document.addEventListener('click',e=>{
-  const t=e.target.closest('[data-group],[data-chart],[data-user],[data-more]'); if(!t) return;
+  const t=e.target.closest('[data-group],[data-chart],[data-user],[data-more],[data-tsort],[data-pick]'); if(!t) return;
   if('group' in t.dataset) state.group = t.dataset.group==='all'?'all':+t.dataset.group;
   if('chart' in t.dataset) state.chart=t.dataset.chart;
   if('user' in t.dataset) state.u=+t.dataset.user;
   if('more' in t.dataset) state.limit+=150;
+  if('tsort' in t.dataset){ const k=t.dataset.tsort; state.tsort = state.tsort.k===k?{k,d:-state.tsort.d}:{k,d:k==='name'?1:-1}; }
+  if('pick' in t.dataset){ const p=+t.dataset.pick; state.team = state.team===p?null:p; }
   render();
 });
 document.addEventListener('change',e=>{
