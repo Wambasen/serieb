@@ -134,7 +134,7 @@ const pct = (a,b) => b ? Math.round(100*a/b)+'%' : '–';
 const f1 = x => (Math.round(x*10)/10).toString();
 const f2 = x => (Math.round(x*100)/100).toString();
 
-const state = {ci:0,u:null,fill:false,P:{exact:3,diff:2,out:1},group:'all',chart:'round',round:'all',status:'all',limit:150};
+const state = {ci:0,u:null,fill:false,P:{exact:3,diff:1,out:1},group:'all',chart:'round',round:'all',status:'all',limit:150};
 
 // ---- index predictions: pm[ci][mi] = Map(user -> [h,a]) -------------------
 const pm = D.comps.map(c => new Array(c.matches.length).fill(null));
